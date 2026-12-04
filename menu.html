@@ -956,13 +956,13 @@
   <div id="tab-historial" class="tab-panel">
   <h2 class="section-title">Médicos colaboradores</h2>
 
-  <div class="hist-view-toggle">
+  <div class="hist-view-toggle" style="display:none;">
     <button type="button" id="ver-buscador" class="filter-chip active">🔎 Buscador</button>
     <button type="button" id="ver-lista" class="filter-chip">📋 Lista</button>
     <button type="button" id="ver-dashboard" class="filter-chip">📊 Dashboard</button>
   </div>
 
-  <div id="vista-buscador">
+  <div id="vista-buscador" style="display:none;">
     <div class="hist-filters">
       <input type="text" id="buscador-medico-nombre" placeholder="Nombre o apellido...">
       <select id="buscador-medico-especialidad"><option value="">Todas las especialidades</option></select>
@@ -973,7 +973,7 @@
     <div id="buscador-medico-resultados"></div>
   </div>
 
-  <div id="vista-lista" style="display:none;">
+  <div id="vista-lista">
   <div class="hist-filters">
     <input type="text" id="hist-search" placeholder="Buscar por apellido o nombre...">
     <input type="text" id="hist-ciudad" placeholder="Localidad...">
@@ -1183,7 +1183,7 @@ async function cargarHistorial() {
       apellido: d['900_11_Text_SanSerif'] || '',
       nombreSolo: d['900_10_Text_SanSerif'] || '',
       label: nombre || r.nombre_original || '(sin nombre)',
-      telefono: d['900_12_Text_SanSerif'] || d['900_13_Text_SanSerif'] || '',
+      telefono: d['900_13_Text_SanSerif'] || '',
       ciudad: d['900_19_Text_SanSerif'] || '',
       zona: d['sector_zona_ceh'] || '',
       hospitalSectorCeh: d['hospital_sector_ceh'] || '',
@@ -1278,8 +1278,11 @@ function render() {
             <button type="button" class="hist-item-editar" data-action="editar" data-id="${r.id}" data-file="${r.formFile || 'hlc31_prototipo.html'}" title="Editar">
               ✏️ <span>Editar</span>
             </button>
-            <button type="button" class="hist-item-compartir" data-action="compartir" data-id="${r.id}" title="Compartir">
-              ↗ <span>Compartir</span>
+            <button type="button" class="hist-item-compartir" data-action="compartir" data-incluir-privado="0" data-id="${r.id}" title="Compartir sin teléfono privado">
+              ↗ <span>Compartir sin teléfono privado</span>
+            </button>
+            <button type="button" class="hist-item-compartir" data-action="compartir" data-incluir-privado="1" data-id="${r.id}" title="Compartir con teléfono privado">
+              ↗ <span>Compartir con teléfono privado</span>
             </button>
             <button type="button" class="hist-item-borrar" data-action="delete" data-id="${r.id}" title="Borrar">
               🗑️ <span>Borrar</span>
@@ -1333,7 +1336,8 @@ function render() {
       // si no hay ruta_storage, genera el PDF desde registros_hlc31 y lo guarda.
       const id = btn.dataset.id;
       if (!id) return;
-      location.href = 'hlc31_prototipo.html?compartir=' + encodeURIComponent(id);
+      const incluirPrivado = btn.dataset.incluirPrivado === '1' ? '1' : '0';
+      location.href = 'hlc31_prototipo.html?compartir=' + encodeURIComponent(id) + '&incluir_privado=' + incluirPrivado;
     });
   });
   container.querySelectorAll('button[data-action="delete"]').forEach(btn => {
@@ -1675,7 +1679,10 @@ document.getElementById('hist-estado').addEventListener('change', render);
 
   btns.inicio.addEventListener('click', () => ir('inicio'));
   btns.formularios.addEventListener('click', () => ir('formularios'));
-  btns.historial.addEventListener('click', () => ir('historial'));
+  btns.historial.addEventListener('click', () => {
+    ir('historial');
+    document.getElementById('ver-lista')?.click();
+  });
   btns.casos.addEventListener('click', () => ir('casos'));
 
   // Se expone para poder abrir la pestaña inicial recién al final del script,
