@@ -533,7 +533,9 @@ function precargarDatosFormulario(datos) {
     const campo = el.dataset.field;
     const type = el.dataset.type;
     if (!datos || !(campo in datos)) return;
-    const valor = datos[campo];
+    const valor = campo === '900_34_Text_SanSerif' && String(datos[campo] || '').trim() === '15'
+      ? 'Misiones 15'
+      : datos[campo];
     const wrapper = el.closest('.fld, .chk');
     try {
       if (type === 'check' || type === 'check-fixed') {
@@ -1496,86 +1498,39 @@ async function generarYCompartirRegistroHLC31(id, incluirTelefonoPrivado = false
     if (error || !registro) throw error || new Error('No se encontró el registro.');
 
     const datos = registro.datos || {};
-    await window.zonasHLC31Ready;
-    await window.miembrosCEHReady;
-
-    const zonaHistorica = String(datos.sector_zona_ceh || '').trim();
-    const selectZona = document.getElementById('campo-sector');
-    if (zonaHistorica && selectZona && !Array.from(selectZona.options).some(o => o.value === zonaHistorica)) {
-      const option = document.createElement('option');
-      option.value = zonaHistorica;
-      option.textContent = zonaHistorica + ' (histórico)';
-      selectZona.appendChild(option);
-    }
-
-    precargarDatosFormulario(datos);
-
-    const estadoEl = document.querySelector('[data-field="estado_medico"]');
-    const tipoEl = document.querySelector('[data-field="tipo_relacion_ceh"]');
-    if (estadoEl) estadoEl.value = registro.estado || 'Activo';
-    if (tipoEl) tipoEl.value = registro.tipo_colaboracion || 'No';
-
-    const telefonoPrivadoEl = document.querySelector('[data-field="900_12_Text_SanSerif"]');
-    if (telefonoPrivadoEl && !incluirTelefonoPrivado) telefonoPrivadoEl.value = '';
-
     const { PDFDocument } = PDFLib;
     const pdfDoc = await PDFDocument.load(b64ToBytes(PDF_B64));
     const form = pdfDoc.getForm();
 
-    // Solo se escriben valores existentes. El teléfono privado se incorpora
-    // únicamente cuando se eligió expresamente esa opción.
-    document.querySelectorAll('[data-field]').forEach(el => {
-      const fieldName = el.dataset.field;
-      const type = el.dataset.type;
-      try {
-        if (type === 'check') {
-          const cb = form.getCheckBox(fieldName);
-          if (el.checked) cb.check(); else cb.uncheck();
-        } else if (type === 'select') {
-          if (el.value) form.getDropdown(fieldName).select(el.value);
-        } else if (type === 'radio2-text') {
-          const tf = form.getTextField(fieldName);
-          const checked = el.querySelector('input[data-radio-value]:checked');
-          tf.setText(checked ? checked.dataset.radioValue : '');
-        } else if (type === 'date') {
-          const tf = form.getTextField(fieldName);
-          if (el.value) {
-            const [y, m, d] = el.value.split('-');
-            tf.setText(`${d}/${m}/${y}`);
-          } else {
-            tf.setText('');
-          }
-        } else {
-          form.getTextField(fieldName).setText(el.value || '');
-        }
-      } catch (_) {
-        // Los datos adicionales sin campo en el PDF se agregan al texto de WhatsApp.
-      }
-    });
+    const setText = (campo, valor) => {
+      try { form.getTextField(campo).setText(valor == null ? '' : String(valor)); } catch (_) {}
+    };
+    const setSelect = (campo, valor) => {
+      try { if (valor) form.getDropdown(campo).select(String(valor)); } catch (_) {}
+    };
 
-    try {
-      const dirEl = document.querySelector('[data-type="direccion-split"]');
-      const texto = (dirEl?.value || '').trim();
-      const limite = 45;
-      let linea1 = texto, linea2 = '';
-      if (texto.length > limite) {
-        const corte = texto.lastIndexOf(' ', limite);
-        const pos = corte > 0 ? corte : limite;
-        linea1 = texto.slice(0, pos).trim();
-        linea2 = texto.slice(pos).trim();
-      }
-      form.getTextField(dirEl.dataset.field1).setText(linea1);
-      form.getTextField(dirEl.dataset.field2).setText(linea2);
-    } catch (_) {}
+    setText('900_10_Text_SanSerif', datos['900_10_Text_SanSerif']);
+    setText('900_11_Text_SanSerif', datos['900_11_Text_SanSerif']);
+    // 900_12 es privado; 900_13 es el teléfono autorizado para compartir.
+    setText('900_12_Text_SanSerif', incluirTelefonoPrivado ? datos['900_12_Text_SanSerif'] : '');
+    setText('900_13_Text_SanSerif', datos['900_13_Text_SanSerif']);
 
-    try {
-      const nombreEl = document.querySelector('[data-role="nombre"]');
-      const numeroEl = document.querySelector('[data-role="numero"]');
-      const nombre = (nombreEl?.value || '').trim();
-      const numero = (numeroEl?.value || '').trim();
-      const combinado = numero ? (nombre ? `${nombre} Nº ${numero}` : `Nº ${numero}`) : nombre;
-      form.getTextField('900_16_Text_SanSerif').setText(combinado);
-    } catch (_) {}
+    setText('900_19_Text_SanSerif', datos['900_19_Text_SanSerif']);
+    setText('900_20_Text_SanSerif', datos['900_20_Text_SanSerif']);
+
+    setSelect('900_24_HLC_Skills', datos['900_24_HLC_Skills']);
+    setText('900_27_HLC_Skills', datos['900_27_HLC_Skills']);
+    setSelect('900_25_HLC_Skills', datos['900_25_HLC_Skills']);
+    setText('900_28_HLC_Skills', datos['900_28_HLC_Skills']);
+    setSelect('900_26_HLC_Skills', datos['900_26_HLC_Skills']);
+    setText('900_29_HLC_Skills', datos['900_29_HLC_Skills']);
+
+    const rolesLibres = ['900_24_HLC_Skills','900_25_HLC_Skills','900_26_HLC_Skills']
+      .map(k => datos[k] || '')
+      .filter(v => v && !/^\d+$/.test(String(v)));
+    const comentarios = String(datos['900_8_Text_MultiLine_SanSerif'] || '').trim();
+    const extra = rolesLibres.length ? `Rol/es o especialidad/es informada/s en Excel: ${rolesLibres.join(' / ')}` : '';
+    setText('900_8_Text_MultiLine_SanSerif', [comentarios, extra].filter(Boolean).join('\n'));
 
     const pdfBytes = await pdfDoc.save();
     const flatDoc = await PDFDocument.load(pdfBytes);
@@ -1587,11 +1542,16 @@ async function generarYCompartirRegistroHLC31(id, incluirTelefonoPrivado = false
       .filter(Boolean).join(' ').trim();
     const especialidades = ['900_24_HLC_Skills', '900_25_HLC_Skills', '900_26_HLC_Skills']
       .map(campo => {
-        const el = document.querySelector(`[data-field="${campo}"]`);
-        const opcion = el?.selectedOptions?.[0];
-        return opcion && opcion.value ? opcion.textContent.trim() : '';
+        const valor = String(datos[campo] || '').trim();
+        if (!valor) return '';
+        const select = document.querySelector(`[data-field="${campo}"]`);
+        const opcion = Array.from(select?.options || []).find(o => String(o.value) === valor);
+        return opcion ? opcion.textContent.trim() : valor;
       })
       .filter(Boolean).join(' · ');
+    const subespecialidades = ['900_27_HLC_Skills', '900_28_HLC_Skills', '900_29_HLC_Skills']
+      .map(campo => String(datos[campo] || '').trim()).filter(Boolean).join(' · ');
+
     const diasNombres = {
       lunes: 'Lunes', martes: 'Martes', miercoles: 'Miércoles',
       jueves: 'Jueves', viernes: 'Viernes', sabado: 'Sábado', domingo: 'Domingo'
@@ -1608,6 +1568,7 @@ async function generarYCompartirRegistroHLC31(id, incluirTelefonoPrivado = false
     const lineas = [
       nombreMedico ? 'Médico colaborador: ' + nombreMedico : '',
       especialidades ? 'Especialidad: ' + especialidades : '',
+      subespecialidades ? 'Subespecialidad: ' + subespecialidades : '',
       datos['900_14_Text_SanSerif'] ? 'Correo electrónico: ' + datos['900_14_Text_SanSerif'] : '',
       datos['hospital_sector_ceh'] ? 'Hospital / institución: ' + datos['hospital_sector_ceh'] : '',
       dias ? 'Días de trabajo: ' + dias : '',
@@ -1615,6 +1576,7 @@ async function generarYCompartirRegistroHLC31(id, incluirTelefonoPrivado = false
       telefonoPrivado ? 'Teléfono privado: ' + telefonoPrivado : ''
     ].filter(Boolean);
 
+    // Hospital y días se agregan al texto porque el PDF HLC-31 original no tiene campos propios para esos datos.
     await compartirBlobHLC31(
       blob,
       registro.nombre_original || nombreArchivoHLC31(datos),
