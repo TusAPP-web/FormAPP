@@ -35,6 +35,11 @@ with check (exists (
   where p.id = auth.uid() and p.aprobado = true and p.bloqueado = false
 ));
 
+-- RLS no reemplaza los privilegios SQL: retirar DELETE/TRUNCATE explícitamente.
+-- Los miembros conservan únicamente lectura, alta y edición directa.
+revoke all on table public.registros_hlc31 from anon, authenticated;
+grant select, insert, update on table public.registros_hlc31 to authenticated;
+
 -- 2) Storage compartido: se conserva el comportamiento de los adjuntos ajenos
 -- a HLC-31-S. Los archivos hlc31/* solo los puede borrar Administración.
 drop policy if exists "Actualizacion casos-adjuntos autenticados" on storage.objects;
