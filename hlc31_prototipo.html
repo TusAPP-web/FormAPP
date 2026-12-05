@@ -1235,6 +1235,20 @@ async function cargarCamposDesdeBytes(bytes) {
   const { PDFDocument } = PDFLib;
   const pdfDoc = await PDFDocument.load(bytes);
   const form = pdfDoc.getForm();
+  const nombresCampos = new Set(form.getFields().map(campo => campo.getName()));
+  const camposEsenciales = [
+    '900_10_Text_SanSerif',
+    '900_11_Text_SanSerif',
+    '900_12_Text_SanSerif',
+    '900_13_Text_SanSerif'
+  ];
+  const camposFaltantes = camposEsenciales.filter(nombre => !nombresCampos.has(nombre));
+  if (camposFaltantes.length) {
+    throw new Error(
+      'El archivo no es un HLC-31-S editable o está aplanado. ' +
+      'Cargá el PDF original del formulario, con sus campos editables.'
+    );
+  }
   let conDatos = 0;
   document.querySelectorAll('[data-field]').forEach(el => {
       const fieldName = el.dataset.field;
@@ -1320,15 +1334,19 @@ document.getElementById('upload-pdf').addEventListener('change', async (e) => {
   statusEl.textContent = "Leyendo PDF cargado...";
   try {
     const bytes = new Uint8Array(await file.arrayBuffer());
+    const conDatos = await cargarCamposDesdeBytes(bytes);
     pdfSubidoOriginalBytes = bytes;
     pdfSubidoOriginalNombre = file.name;
-    const conDatos = await cargarCamposDesdeBytes(bytes);
-    pdfSubidoEsEditable = conDatos > 0;
+    pdfSubidoEsEditable = true;
     statusEl.textContent = conDatos > 0
       ? `Se cargaron ${conDatos} campos ya completados. El resto quedó libre para que lo completes.`
-      : "No se reconoció ningún campo del formulario en ese PDF. Se va a adjuntar tal cual al guardar.";
+      : "Se reconoció el formulario HLC-31-S editable. No tenía datos cargados; podés completarlo.";
   } catch (err) {
-    statusEl.textContent = "No se pudo leer ese PDF: " + err.message;
+    pdfSubidoOriginalBytes = null;
+    pdfSubidoOriginalNombre = null;
+    pdfSubidoEsEditable = false;
+    e.target.value = '';
+    statusEl.textContent = "No se aceptó el PDF: " + err.message;
     console.error(err);
   }
 });
