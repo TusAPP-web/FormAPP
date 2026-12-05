@@ -108,14 +108,14 @@ create table if not exists public.registros_hlc31_solicitudes_eliminacion (
   nombre_medico text not null default '',
   nombre_original text,
   ruta_storage text,
-  solicitante_id uuid not null references auth.users(id),
+  solicitante_id uuid not null,
   solicitante_nombre text not null default '',
   motivo text,
   estado text not null default 'pendiente'
     check (estado in ('pendiente', 'en_proceso', 'aprobada', 'rechazada')),
   created_at timestamptz not null default now(),
   resolved_at timestamptz,
-  resolved_by uuid references auth.users(id)
+  resolved_by uuid
 );
 
 create unique index if not exists registros_hlc31_una_solicitud_abierta_por_registro
