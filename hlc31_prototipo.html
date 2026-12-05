@@ -1481,93 +1481,190 @@ async function generarPDF() {
 // Comparte un registro que fue importado desde Excel y que todavía no tiene PDF en Storage.
 // Se genera el mismo PDF HLC-31-S usando los datos guardados, sin pasar por la validación
 // de edición (los contactos no médicos pueden no tener especialidad médica).
-async function generarYCompartirRegistroHLC31(id) {
+async function generarYCompartirRegistroHLC31(id, incluirTelefonoPrivado = false) {
   const statusEl = document.getElementById('status');
+
+  const setText = (form, campo, valor) => {
+    try { form.getTextField(campo).setText(valor == null ? '' : String(valor)); } catch (_) {}
+  };
+
+  const setCheck = (form, campo, valor) => {
+    try {
+      const cb = form.getCheckBox(campo);
+      const marcado = valor === true || String(valor).toLowerCase() === 'true';
+      if (marcado) cb.check(); else cb.uncheck();
+    } catch (_) {}
+  };
+
+  const setSelect = (form, campo, valor) => {
+    try {
+      const field = form.getDropdown(campo);
+      if (valor !== undefined && valor !== null && String(valor) !== '') field.select(String(valor));
+      else field.clear();
+    } catch (_) {}
+  };
+
+  const completarPDFDesdeDatos = (form, datos) => {
+    document.querySelectorAll('[data-field]').forEach(el => {
+      const campo = el.dataset.field;
+      const tipo = el.dataset.type;
+      const valor = datos[campo];
+
+      if (tipo === 'check' || tipo === 'check-fixed') {
+        setCheck(form, campo, valor);
+      } else if (tipo === 'select') {
+        setSelect(form, campo, valor);
+      } else if (tipo === 'radio2' || tipo === 'radio2-text') {
+        setText(form, campo, valor || '');
+      } else if (tipo === 'date') {
+        const fecha = String(valor || '');
+        if (/^\d{4}-\d{2}-\d{2}$/.test(fecha)) {
+          const [anio, mes, dia] = fecha.split('-');
+          setText(form, campo, `${dia}/${mes}/${anio}`);
+        } else {
+          setText(form, campo, fecha);
+        }
+      } else if (tipo === 'datetime') {
+        const fechaHora = valor && typeof valor === 'object'
+          ? [valor.fecha, valor.hora].filter(Boolean).join(' ')
+          : '';
+        setText(form, campo, fechaHora);
+      } else {
+        setText(form, campo, valor || '');
+      }
+    });
+
+    const direccion = String(datos.direccion_completa || '').trim();
+    const limite = 45;
+    let linea1 = direccion;
+    let linea2 = '';
+    if (direccion.length > limite) {
+      const corte = direccion.lastIndexOf(' ', limite);
+      const posicion = corte > 0 ? corte : limite;
+      linea1 = direccion.slice(0, posicion).trim();
+      linea2 = direccion.slice(posicion).trim();
+    }
+    setText(form, '900_17_Text_SanSerif', linea1);
+    setText(form, '900_18_Text_SanSerif', linea2);
+
+    const nombreCongregacion = String(datos.congregacion_nombre || '').trim();
+    const numeroCongregacion = String(datos.congregacion_numero || '').trim();
+    const congregacion = numeroCongregacion
+      ? (nombreCongregacion ? `${nombreCongregacion} Nº ${numeroCongregacion}` : `Nº ${numeroCongregacion}`)
+      : nombreCongregacion;
+    setText(form, '900_16_Text_SanSerif', congregacion);
+
+    const rolesLibres = ['900_24_HLC_Skills', '900_25_HLC_Skills', '900_26_HLC_Skills']
+      .map(campo => String(datos[campo] || '').trim())
+      .filter(valor => valor && !/^\d+$/.test(valor));
+    if (rolesLibres.length) {
+      const comentarios = String(datos['900_8_Text_MultiLine_SanSerif'] || '').trim();
+      setText(form, '900_8_Text_MultiLine_SanSerif',
+        [comentarios, `Rol/es o especialidad/es informada/s en Excel: ${rolesLibres.join(' / ')}`].filter(Boolean).join('\n'));
+    }
+  };
+
   try {
     if (!sb) throw new Error('Supabase no está disponible.');
-    statusEl.textContent = 'Preparando PDF para compartir...';
+    statusEl.textContent = 'Preparando el PDF completo para compartir...';
+
     const { data: registro, error } = await sb.from('registros_hlc31')
       .select('id, datos, estado, tipo_colaboracion, ruta_storage, nombre_original')
       .eq('id', id).single();
     if (error || !registro) throw error || new Error('No se encontró el registro.');
 
-    // Si ya existe el PDF en Storage, usamos ese archivo directamente.
+    const datos = { ...(registro.datos || {}) };
+    datos.estado_medico = registro.estado || datos.estado_medico || 'Activo';
+    datos.tipo_relacion_ceh = registro.tipo_colaboracion || datos.tipo_relacion_ceh || 'No';
+
+    const telefonoPrivado = String(datos['900_12_Text_SanSerif'] || '').trim();
+    const telefonoPublico = String(datos['900_13_Text_SanSerif'] || '').trim();
+    let pdfDoc;
+
     if (registro.ruta_storage) {
-      const { data: blob, error: dlError } = await sb.storage.from(BUCKET_ADJUNTOS).download(registro.ruta_storage);
-      if (!dlError && blob) {
-        const datosCompartir = registro.datos || {};
-        const telefono = String(datosCompartir['900_13_Text_SanSerif'] || datosCompartir['900_12_Text_SanSerif'] || '').trim();
-        const incluirTelefono = telefono
-          ? confirm(`¿Querés incluir el teléfono ${telefono} al compartir este médico?`)
-          : false;
-        const textoCompartir = incluirTelefono ? `HLC-31-S\nTeléfono: ${telefono}` : 'HLC-31-S';
-        await compartirBlobHLC31(blob, registro.nombre_original || nombreArchivoHLC31(registro.datos), textoCompartir);
-        return true;
+      const { data: pdfGuardado, error: descargaError } = await sb.storage
+        .from(BUCKET_ADJUNTOS).download(registro.ruta_storage);
+      if (descargaError || !pdfGuardado) {
+        throw descargaError || new Error('No se pudo descargar el PDF guardado.');
       }
+
+      pdfDoc = await PDFLib.PDFDocument.load(await pdfGuardado.arrayBuffer());
+      const form = pdfDoc.getForm();
+      const campos = form.getFields().map(campo => campo.getName());
+      const tieneCampoPrivado = campos.includes('900_12_Text_SanSerif');
+
+      // La copia guardada conserva el teléfono privado. La decisión de incluirlo
+      // se aplica más abajo únicamente a la copia que se va a compartir.
+    } else {
+      pdfDoc = await PDFLib.PDFDocument.load(b64ToBytes(PDF_B64));
+      completarPDFDesdeDatos(pdfDoc.getForm(), datos);
+
+      const bytesEditables = await pdfDoc.save();
+      const ruta = `hlc31/registro_${registro.id}.pdf`;
+      const { error: subidaError } = await sb.storage.from(BUCKET_ADJUNTOS)
+        .upload(ruta, bytesEditables, { contentType: 'application/pdf', upsert: true });
+      if (subidaError) throw subidaError;
+
+      const nombreOriginal = registro.nombre_original || nombreArchivoHLC31(datos);
+      const { error: actualizacionError } = await sb.from('registros_hlc31')
+        .update({ ruta_storage: ruta, nombre_original: nombreOriginal })
+        .eq('id', registro.id);
+      if (actualizacionError) throw actualizacionError;
+      registro.nombre_original = nombreOriginal;
+      pdfDoc = await PDFLib.PDFDocument.load(bytesEditables);
     }
 
-    const datos = registro.datos || {};
-    const { PDFDocument } = PDFLib;
-    const pdfDoc = await PDFDocument.load(b64ToBytes(PDF_B64));
-    const form = pdfDoc.getForm();
+    const formCompartir = pdfDoc.getForm();
+    const camposCompartir = formCompartir.getFields().map(campo => campo.getName());
+    if (camposCompartir.includes('900_12_Text_SanSerif')) {
+      setText(formCompartir, '900_12_Text_SanSerif', incluirTelefonoPrivado ? telefonoPrivado : '');
+    } else if (!incluirTelefonoPrivado && telefonoPrivado) {
+      throw new Error('El PDF no permite comprobar que el teléfono privado quede fuera. No se compartió el archivo.');
+    }
+    if (camposCompartir.includes('900_13_Text_SanSerif')) {
+      setText(formCompartir, '900_13_Text_SanSerif', telefonoPublico);
+    }
+    if (camposCompartir.length) formCompartir.flatten();
+    const bytesPlanos = await pdfDoc.save();
+    const blob = new Blob([bytesPlanos], { type: 'application/pdf' });
 
-    const setText = (campo, valor) => {
-      try { form.getTextField(campo).setText(valor == null ? '' : String(valor)); } catch (_) {}
+    const nombreMedico = [datos['900_10_Text_SanSerif'], datos['900_11_Text_SanSerif']]
+      .filter(Boolean).join(' ').trim();
+    const especialidades = ['900_24_HLC_Skills', '900_25_HLC_Skills', '900_26_HLC_Skills']
+      .map(campo => {
+        const valor = String(datos[campo] || '').trim();
+        if (!valor) return '';
+        const select = document.querySelector(`[data-field="${campo}"]`);
+        const opcion = Array.from(select?.options || []).find(o => String(o.value) === valor);
+        return opcion ? opcion.textContent.trim() : valor;
+      }).filter(Boolean).join(' · ');
+    const subespecialidades = ['900_27_HLC_Skills', '900_28_HLC_Skills', '900_29_HLC_Skills']
+      .map(campo => String(datos[campo] || '').trim()).filter(Boolean).join(' · ');
+    const diasNombres = {
+      lunes: 'Lunes', martes: 'Martes', miercoles: 'Miércoles',
+      jueves: 'Jueves', viernes: 'Viernes', sabado: 'Sábado', domingo: 'Domingo'
     };
-    const setCheck = (campo, valor) => {
-      try { const cb = form.getCheckBox(campo); if (valor) cb.check(); else cb.uncheck(); } catch (_) {}
-    };
-    const setSelect = (campo, valor) => {
-      try { if (valor) form.getDropdown(campo).select(String(valor)); } catch (_) {}
-    };
+    const dias = Object.keys(diasNombres)
+      .filter(dia => datos['dias_trabajo_hospital_' + dia] === true ||
+        String(datos['dias_trabajo_hospital_' + dia] || '').toLowerCase() === 'true')
+      .map(dia => diasNombres[dia]).join(', ');
 
-    setText('900_10_Text_SanSerif', datos['900_10_Text_SanSerif']);
-    setText('900_11_Text_SanSerif', datos['900_11_Text_SanSerif']);
-    setText('900_12_Text_SanSerif', datos['900_12_Text_SanSerif']);
-    setText('900_13_Text_SanSerif', datos['900_13_Text_SanSerif']);
-    setText('900_19_Text_SanSerif', datos['900_19_Text_SanSerif']);
-    setText('900_20_Text_SanSerif', datos['900_20_Text_SanSerif']);
+    const lineas = [
+      nombreMedico ? 'Médico colaborador: ' + nombreMedico : '',
+      especialidades ? 'Especialidad: ' + especialidades : '',
+      subespecialidades ? 'Subespecialidad: ' + subespecialidades : '',
+      datos['900_14_Text_SanSerif'] ? 'Correo electrónico: ' + datos['900_14_Text_SanSerif'] : '',
+      datos.hospital_sector_ceh ? 'Hospital / institución: ' + datos.hospital_sector_ceh : '',
+      dias ? 'Días de trabajo: ' + dias : '',
+      telefonoPublico ? 'Teléfono autorizado para compartir: ' + telefonoPublico : '',
+      incluirTelefonoPrivado && telefonoPrivado ? 'Teléfono privado: ' + telefonoPrivado : ''
+    ].filter(Boolean);
 
-    setSelect('900_24_HLC_Skills', datos['900_24_HLC_Skills']);
-    setText('900_27_HLC_Skills', datos['900_27_HLC_Skills']);
-    setSelect('900_25_HLC_Skills', datos['900_25_HLC_Skills']);
-    setText('900_28_HLC_Skills', datos['900_28_HLC_Skills']);
-    setSelect('900_26_HLC_Skills', datos['900_26_HLC_Skills']);
-    setText('900_29_HLC_Skills', datos['900_29_HLC_Skills']);
-
-    // Los contactos no médicos pueden traer una especialidad/rol libre (ej. Abogado,
-    // Director). El PDF tiene selects médicos, por lo que conservamos esos textos en Comentarios.
-    const rolesLibres = ['900_24_HLC_Skills','900_25_HLC_Skills','900_26_HLC_Skills']
-      .map(k => datos[k] || '')
-      .filter(v => v && !/^\d+$/.test(String(v)));
-    const comentarios = String(datos['900_8_Text_MultiLine_SanSerif'] || '').trim();
-    const extra = rolesLibres.length ? `Rol/es o especialidad/es informada/s en Excel: ${rolesLibres.join(' / ')}` : '';
-    setText('900_8_Text_MultiLine_SanSerif', [comentarios, extra].filter(Boolean).join('\n'));
-
-    setSelect('tipo_relacion_ceh', registro.tipo_colaboracion || 'No');
-    setSelect('estado_medico', registro.estado || 'Activo');
-
-    const pdfBytes = await pdfDoc.save();
-    const blob = new Blob([pdfBytes], { type: 'application/pdf' });
-    const nombre = nombreArchivoHLC31(datos);
-
-    // Guardamos el PDF generado para que la próxima vez Compartir no tenga que generarlo.
-    const ruta = `hlc31/registro_${registro.id}.pdf`;
-    const { error: upError } = await sb.storage.from(BUCKET_ADJUNTOS)
-      .upload(ruta, pdfBytes, { contentType: 'application/pdf', upsert: true });
-    if (upError) throw upError;
-
-    const { error: updateError } = await sb.from('registros_hlc31')
-      .update({ ruta_storage: ruta, nombre_original: nombre })
-      .eq('id', registro.id);
-    if (updateError) throw updateError;
-
-    const telefono = String(datos['900_13_Text_SanSerif'] || datos['900_12_Text_SanSerif'] || '').trim();
-    const incluirTelefono = telefono
-      ? confirm(`¿Querés incluir el teléfono ${telefono} al compartir este médico?`)
-      : false;
-    const textoCompartir = incluirTelefono ? `HLC-31-S\nTeléfono: ${telefono}` : 'HLC-31-S';
-    await compartirBlobHLC31(blob, nombre, textoCompartir);
+    await compartirBlobHLC31(
+      blob,
+      registro.nombre_original || nombreArchivoHLC31(datos),
+      lineas.join('\n') || 'Datos del médico colaborador'
+    );
     return true;
   } catch (e) {
     statusEl.textContent = 'No se pudo preparar el PDF: ' + e.message;
@@ -1648,9 +1745,11 @@ document.getElementById('descargar').addEventListener('click', async () => {
 <script>
 // Entrada usada por el botón Compartir del listado de Médicos colaboradores.
 (async function compartirDesdeListadoSiCorresponde() {
-  const id = new URLSearchParams(location.search).get('compartir');
+  const params = new URLSearchParams(location.search);
+  const id = params.get('compartir');
   if (!id) return;
-  const ok = await generarYCompartirRegistroHLC31(id);
+  const incluirTelefonoPrivado = params.get('incluir_privado') === '1';
+  const ok = await generarYCompartirRegistroHLC31(id, incluirTelefonoPrivado);
   if (ok) setTimeout(() => { window.location.href = 'menu.html?tab=historial'; }, 500);
 })();
 </script>
