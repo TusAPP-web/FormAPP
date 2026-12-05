@@ -34,6 +34,14 @@
   .solicitud .btns button { font-family: -apple-system, sans-serif; font-size: 13px; font-weight: 700; padding: 8px 14px; border-radius: 5px; border: none; cursor: pointer; }
   .solicitud .btns button.confirmar { background: var(--accent); color: #fff; }
   .solicitud .btns button.rechazar { background: none; color: var(--danger); border: 1px solid var(--danger); }
+  .solicitud-hlc31 { background:#fffdf9; border:1px solid var(--line); border-radius:6px; padding:14px 16px; margin-bottom:10px; font-family:-apple-system,sans-serif; }
+  .solicitud-hlc31 .titulo { font-weight:700; font-size:14px; }
+  .solicitud-hlc31 .detalle { font-size:12px; color:#6b756f; margin-top:5px; line-height:1.5; }
+  .solicitud-hlc31 .acciones { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
+  .solicitud-hlc31 .acciones button, .solicitud-hlc31 .acciones a { font:700 12.5px -apple-system,sans-serif; padding:8px 12px; border-radius:5px; border:1px solid var(--line); background:#fff; color:var(--ink); text-decoration:none; cursor:pointer; }
+  .solicitud-hlc31 .acciones button.confirmar { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .solicitud-hlc31 .acciones button.rechazar { color:var(--danger); border-color:var(--danger); }
+  .solicitud-hlc31 .estado-proceso { color:#8a5b18; font-weight:600; }
   .persona .btns-persona { display: flex; gap: 6px; flex-shrink: 0; }
   .persona-actions { position: relative; flex-shrink: 0; }
   .persona-actions-toggle {
@@ -534,6 +542,12 @@ async function cargar() {
     .eq('estado', 'pendiente')
     .order('created_at', { ascending: false });
 
+  const { data: solicitudesHLC31, error: errorSolicitudesHLC31 } = await sb
+    .from('registros_hlc31_solicitudes_eliminacion')
+    .select('id, registro_id, nombre_medico, nombre_original, solicitante_nombre, motivo, estado, created_at')
+    .in('estado', ['pendiente', 'en_proceso'])
+    .order('created_at', { ascending: false });
+
   const totalAdmins = perfiles.filter(p => p.es_admin).length;
   const pendientes = perfiles.filter(p => !p.aprobado && !p.bloqueado);
   const aprobados = perfiles.filter(p => p.aprobado && !p.bloqueado);
@@ -622,6 +636,42 @@ async function cargar() {
       }
 
       html += '</div>';
+    });
+  }
+
+  html += `
+    <h2 class="section-title">
+      Solicitudes para eliminar médicos (${solicitudesHLC31 ? solicitudesHLC31.length : 0})
+    </h2>
+    <p class="modulo-nota">
+      Cualquier miembro puede proponer el borrado. Un administrador revisa la ficha y confirma o rechaza la solicitud.
+    </p>
+  `;
+
+  if (errorSolicitudesHLC31) {
+    html += `<div class="empty-state">No se pudieron cargar las solicitudes HLC-31-S: ${escHtml(errorSolicitudesHLC31.message)}</div>`;
+  } else if (!solicitudesHLC31 || solicitudesHLC31.length === 0) {
+    html += `<div class="empty-state">No hay solicitudes de eliminación pendientes.</div>`;
+  } else {
+    solicitudesHLC31.forEach(s => {
+      const enProceso = s.estado === 'en_proceso';
+      html += `
+        <div class="solicitud-hlc31">
+          <div class="titulo">${escHtml(s.nombre_medico || s.nombre_original || 'Ficha sin nombre')}</div>
+          <div class="detalle">
+            Solicitó: ${escHtml(s.solicitante_nombre || 'Miembro del CEH')} · ${fmtFecha(s.created_at)}<br>
+            ${s.motivo ? 'Motivo: ' + escHtml(s.motivo) : 'Sin motivo adicional.'}<br>
+            ${enProceso ? '<span class="estado-proceso">Confirmada; falta completar la eliminación del PDF.</span>' : 'Pendiente de revisión administrativa.'}
+          </div>
+          <div class="acciones">
+            <a href="hlc31_prototipo.html?editar=${encodeURIComponent(s.registro_id)}" target="_blank" rel="noopener">Ver ficha</a>
+            <button type="button" class="confirmar" data-action="hlc31-confirmar-eliminacion" data-id="${s.id}">
+              ${enProceso ? 'Reintentar eliminación' : 'Confirmar borrado'}
+            </button>
+            ${enProceso ? '' : `<button type="button" class="rechazar" data-action="hlc31-rechazar-eliminacion" data-id="${s.id}">Rechazar</button>`}
+          </div>
+        </div>
+      `;
     });
   }
 
@@ -1578,6 +1628,14 @@ async function cargar() {
       rechazarSolicitud(btn.dataset.id)
     );
   });
+
+  main.querySelectorAll('button[data-action="hlc31-confirmar-eliminacion"]').forEach(btn => {
+    btn.addEventListener('click', () => confirmarEliminacionHLC31(btn.dataset.id));
+  });
+
+  main.querySelectorAll('button[data-action="hlc31-rechazar-eliminacion"]').forEach(btn => {
+    btn.addEventListener('click', () => rechazarEliminacionHLC31(btn.dataset.id));
+  });
 }
 
 document.addEventListener('click', ev => {
@@ -1878,6 +1936,54 @@ async function rechazarSolicitud(id) {
     .eq('id', id);
 
   cargar();
+}
+
+async function confirmarEliminacionHLC31(id) {
+  if (!confirm('¿Confirmás el borrado definitivo de esta ficha HLC-31-S? Se eliminarán la ficha y su PDF.')) return;
+
+  const { data, error } = await sb.rpc('preparar_eliminacion_hlc31', {
+    p_solicitud_id: id
+  });
+  if (error) {
+    alert('No se pudo iniciar la eliminación: ' + error.message);
+    return;
+  }
+
+  const ruta = data?.ruta_storage || '';
+  if (ruta) {
+    const { error: errorStorage } = await sb.storage.from('casos-adjuntos').remove([ruta]);
+    if (errorStorage) {
+      alert('La solicitud quedó confirmada, pero no se pudo eliminar el PDF. Podés reintentar desde esta misma sección. Detalle: ' + errorStorage.message);
+      await cargar();
+      return;
+    }
+  }
+
+  const { error: errorFinal } = await sb.rpc('finalizar_eliminacion_hlc31', {
+    p_solicitud_id: id
+  });
+  if (errorFinal) {
+    alert('El PDF ya fue eliminado, pero falta completar el borrado de la ficha. La solicitud quedó disponible para reintentar. Detalle: ' + errorFinal.message);
+    await cargar();
+    return;
+  }
+
+  alert('La ficha y su PDF fueron eliminados.');
+  await cargar();
+}
+
+async function rechazarEliminacionHLC31(id) {
+  if (!confirm('¿Rechazar esta solicitud? La ficha y su PDF permanecerán sin cambios.')) return;
+
+  const { error } = await sb.rpc('rechazar_eliminacion_hlc31', {
+    p_solicitud_id: id,
+    p_motivo: null
+  });
+  if (error) {
+    alert('No se pudo rechazar la solicitud: ' + error.message);
+    return;
+  }
+  await cargar();
 }
 
 cargar();
