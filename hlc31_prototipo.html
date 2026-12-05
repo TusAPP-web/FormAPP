@@ -484,7 +484,7 @@ async function cargarZonasHLC31() {
 window.zonasHLC31Ready = cargarZonasHLC31();
 const BUCKET_ADJUNTOS = 'casos-adjuntos';
 let registroSupabaseId = null; // se completa al crear el registro, o al cargar uno existente con ?editar=
- 
+
 // estado_medico y tipo_relacion_ceh viven en el DOM con estos nombres históricos, pero
 // se guardan en las columnas reales "estado" y "tipo_colaboracion" de registros_hlc31
 // (no en el jsonb "datos", para no duplicar el dato).
@@ -1331,7 +1331,7 @@ document.getElementById('upload-pdf').addEventListener('change', async (e) => {
   try {
     const bytes = new Uint8Array(await file.arrayBuffer());
     const conDatos = await cargarCamposDesdeBytes(bytes);
-     statusEl.textContent = conDatos > 0
+    statusEl.textContent = conDatos > 0
       ? `Se cargaron ${conDatos} campos ya completados. El resto quedó libre para que lo completes.`
       : "Se reconoció el formulario HLC-31-S editable. No tenía datos cargados; podés completarlo.";
   } catch (err) {
