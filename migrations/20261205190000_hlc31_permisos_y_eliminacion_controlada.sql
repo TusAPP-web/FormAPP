@@ -160,6 +160,7 @@ declare
   v_registro public.registros_hlc31%rowtype;
   v_nombre text;
   v_solicitante_nombre text;
+  v_ruta_storage text;
   v_solicitud_id uuid;
 begin
   if not exists (
@@ -190,12 +191,22 @@ begin
   from public.profiles p
   where p.id = auth.uid();
 
+  -- Recuperar la ruta convencional cuando el registro antiguo perdió
+  -- ruta_storage, pero el PDF todavía existe en el bucket.
+  v_ruta_storage := v_registro.ruta_storage;
+  if v_ruta_storage is null then
+    select o.name into v_ruta_storage
+    from storage.objects o
+    where o.bucket_id = 'casos-adjuntos'
+      and o.name = 'hlc31/registro_' || v_registro.id::text || '.pdf';
+  end if;
+
   insert into public.registros_hlc31_solicitudes_eliminacion
     (registro_id, nombre_medico, nombre_original, ruta_storage,
      solicitante_id, solicitante_nombre, motivo)
   values
     (v_registro.id, coalesce(v_nombre, ''), v_registro.nombre_original,
-     v_registro.ruta_storage, auth.uid(), coalesce(v_solicitante_nombre, ''),
+     v_ruta_storage, auth.uid(), coalesce(v_solicitante_nombre, ''),
      nullif(trim(coalesce(p_motivo, '')), ''))
   returning id into v_solicitud_id;
 
