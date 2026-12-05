@@ -1617,19 +1617,11 @@ async function generarYCompartirRegistroHLC31(id, incluirTelefonoPrivado = false
       const campos = form.getFields().map(campo => campo.getName());
       const tieneCampoPrivado = campos.includes('900_12_Text_SanSerif');
 
-      if (campos.length && tieneCampoPrivado) {
-        setText(form, '900_12_Text_SanSerif', incluirTelefonoPrivado ? telefonoPrivado : '');
-        if (campos.includes('900_13_Text_SanSerif')) {
-          setText(form, '900_13_Text_SanSerif', telefonoPublico);
-        }
-      } else if (!incluirTelefonoPrivado && telefonoPrivado) {
-        throw new Error('El PDF guardado no permite quitar el teléfono privado con seguridad. No se compartió el archivo.');
-      }
+      // La copia guardada conserva el teléfono privado. La decisión de incluirlo
+      // se aplica más abajo únicamente a la copia que se va a compartir.
     } else {
       pdfDoc = await PDFLib.PDFDocument.load(b64ToBytes(PDF_B64));
       completarPDFDesdeDatos(pdfDoc.getForm(), datos);
-      setText(pdfDoc.getForm(), '900_12_Text_SanSerif', incluirTelefonoPrivado ? telefonoPrivado : '');
-      setText(pdfDoc.getForm(), '900_13_Text_SanSerif', telefonoPublico);
 
       const bytesEditables = await pdfDoc.save();
       const ruta = `hlc31/registro_${registro.id}.pdf`;
@@ -1647,7 +1639,16 @@ async function generarYCompartirRegistroHLC31(id, incluirTelefonoPrivado = false
     }
 
     const formCompartir = pdfDoc.getForm();
-    if (formCompartir.getFields().length) formCompartir.flatten();
+    const camposCompartir = formCompartir.getFields().map(campo => campo.getName());
+    if (camposCompartir.includes('900_12_Text_SanSerif')) {
+      setText(formCompartir, '900_12_Text_SanSerif', incluirTelefonoPrivado ? telefonoPrivado : '');
+    } else if (!incluirTelefonoPrivado && telefonoPrivado) {
+      throw new Error('El PDF no permite comprobar que el teléfono privado quede fuera. No se compartió el archivo.');
+    }
+    if (camposCompartir.includes('900_13_Text_SanSerif')) {
+      setText(formCompartir, '900_13_Text_SanSerif', telefonoPublico);
+    }
+    if (camposCompartir.length) formCompartir.flatten();
     const bytesPlanos = await pdfDoc.save();
     const blob = new Blob([bytesPlanos], { type: 'application/pdf' });
 
