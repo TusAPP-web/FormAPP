@@ -523,6 +523,16 @@ function recolectarDatosFormulario() {
       datos[campo] = el.value || '';
     }
   });
+
+  // Estos datos se representan en campos especiales del PDF y también deben
+  // persistirse para que una ficha sin PDF pueda reconstruirse completa.
+  const direccion = document.querySelector('[data-type="direccion-split"]');
+  const congregacionNombre = document.querySelector('[data-role="nombre"]');
+  const congregacionNumero = document.querySelector('[data-role="numero"]');
+  datos.direccion_completa = direccion?.value || '';
+  datos.congregacion_nombre = congregacionNombre?.value || '';
+  datos.congregacion_numero = congregacionNumero?.value || '';
+
   return datos;
 }
 
@@ -558,6 +568,14 @@ function precargarDatosFormulario(datos) {
       }
     } catch (e) { /* campo no reconocido, se ignora */ }
   });
+
+  const direccion = document.querySelector('[data-type="direccion-split"]');
+  const congregacionNombre = document.querySelector('[data-role="nombre"]');
+  const congregacionNumero = document.querySelector('[data-role="numero"]');
+  if (direccion) direccion.value = datos?.direccion_completa || '';
+  if (congregacionNombre) congregacionNombre.value = datos?.congregacion_nombre || '';
+  if (congregacionNumero) congregacionNumero.value = datos?.congregacion_numero || '';
+
   return conDatos;
 }
 
@@ -575,6 +593,7 @@ function precargarDatosFormulario(datos) {
   }
   registroSupabaseId = registro.id;
   await window.zonasHLC31Ready;
+  await window.miembrosCEHReady;
   const datosRegistro = registro.datos || {};
   const zonaHistorica = (datosRegistro.sector_zona_ceh || '').trim();
   const selectZona = document.getElementById('campo-sector');
@@ -1488,55 +1507,149 @@ async function generarPDF() {
 // de edición (los contactos no médicos pueden no tener especialidad médica).
 async function generarYCompartirRegistroHLC31(id, incluirTelefonoPrivado = false) {
   const statusEl = document.getElementById('status');
+
+  const setText = (form, campo, valor) => {
+    try { form.getTextField(campo).setText(valor == null ? '' : String(valor)); } catch (_) {}
+  };
+
+  const setCheck = (form, campo, valor) => {
+    try {
+      const cb = form.getCheckBox(campo);
+      const marcado = valor === true || String(valor).toLowerCase() === 'true';
+      if (marcado) cb.check(); else cb.uncheck();
+    } catch (_) {}
+  };
+
+  const setSelect = (form, campo, valor) => {
+    try {
+      const field = form.getDropdown(campo);
+      if (valor !== undefined && valor !== null && String(valor) !== '') field.select(String(valor));
+      else field.clear();
+    } catch (_) {}
+  };
+
+  const completarPDFDesdeDatos = (form, datos) => {
+    document.querySelectorAll('[data-field]').forEach(el => {
+      const campo = el.dataset.field;
+      const tipo = el.dataset.type;
+      const valor = datos[campo];
+
+      if (tipo === 'check' || tipo === 'check-fixed') {
+        setCheck(form, campo, valor);
+      } else if (tipo === 'select') {
+        setSelect(form, campo, valor);
+      } else if (tipo === 'radio2' || tipo === 'radio2-text') {
+        setText(form, campo, valor || '');
+      } else if (tipo === 'date') {
+        const fecha = String(valor || '');
+        if (/^\d{4}-\d{2}-\d{2}$/.test(fecha)) {
+          const [anio, mes, dia] = fecha.split('-');
+          setText(form, campo, `${dia}/${mes}/${anio}`);
+        } else {
+          setText(form, campo, fecha);
+        }
+      } else if (tipo === 'datetime') {
+        const fechaHora = valor && typeof valor === 'object'
+          ? [valor.fecha, valor.hora].filter(Boolean).join(' ')
+          : '';
+        setText(form, campo, fechaHora);
+      } else {
+        setText(form, campo, valor || '');
+      }
+    });
+
+    const direccion = String(datos.direccion_completa || '').trim();
+    const limite = 45;
+    let linea1 = direccion;
+    let linea2 = '';
+    if (direccion.length > limite) {
+      const corte = direccion.lastIndexOf(' ', limite);
+      const posicion = corte > 0 ? corte : limite;
+      linea1 = direccion.slice(0, posicion).trim();
+      linea2 = direccion.slice(posicion).trim();
+    }
+    setText(form, '900_17_Text_SanSerif', linea1);
+    setText(form, '900_18_Text_SanSerif', linea2);
+
+    const nombreCongregacion = String(datos.congregacion_nombre || '').trim();
+    const numeroCongregacion = String(datos.congregacion_numero || '').trim();
+    const congregacion = numeroCongregacion
+      ? (nombreCongregacion ? `${nombreCongregacion} Nº ${numeroCongregacion}` : `Nº ${numeroCongregacion}`)
+      : nombreCongregacion;
+    setText(form, '900_16_Text_SanSerif', congregacion);
+
+    const rolesLibres = ['900_24_HLC_Skills', '900_25_HLC_Skills', '900_26_HLC_Skills']
+      .map(campo => String(datos[campo] || '').trim())
+      .filter(valor => valor && !/^\d+$/.test(valor));
+    if (rolesLibres.length) {
+      const comentarios = String(datos['900_8_Text_MultiLine_SanSerif'] || '').trim();
+      setText(form, '900_8_Text_MultiLine_SanSerif',
+        [comentarios, `Rol/es o especialidad/es informada/s en Excel: ${rolesLibres.join(' / ')}`].filter(Boolean).join('\n'));
+    }
+  };
+
   try {
     if (!sb) throw new Error('Supabase no está disponible.');
-    statusEl.textContent = 'Preparando los datos del médico para compartir...';
+    statusEl.textContent = 'Preparando el PDF completo para compartir...';
 
     const { data: registro, error } = await sb.from('registros_hlc31')
-      .select('id, datos, estado, tipo_colaboracion, nombre_original')
+      .select('id, datos, estado, tipo_colaboracion, ruta_storage, nombre_original')
       .eq('id', id).single();
     if (error || !registro) throw error || new Error('No se encontró el registro.');
 
-    const datos = registro.datos || {};
-    const { PDFDocument } = PDFLib;
-    const pdfDoc = await PDFDocument.load(b64ToBytes(PDF_B64));
-    const form = pdfDoc.getForm();
+    const datos = { ...(registro.datos || {}) };
+    datos.estado_medico = registro.estado || datos.estado_medico || 'Activo';
+    datos.tipo_relacion_ceh = registro.tipo_colaboracion || datos.tipo_relacion_ceh || 'No';
 
-    const setText = (campo, valor) => {
-      try { form.getTextField(campo).setText(valor == null ? '' : String(valor)); } catch (_) {}
-    };
-    const setSelect = (campo, valor) => {
-      try { if (valor) form.getDropdown(campo).select(String(valor)); } catch (_) {}
-    };
+    const telefonoPrivado = String(datos['900_12_Text_SanSerif'] || '').trim();
+    const telefonoPublico = String(datos['900_13_Text_SanSerif'] || '').trim();
+    let pdfDoc;
 
-    setText('900_10_Text_SanSerif', datos['900_10_Text_SanSerif']);
-    setText('900_11_Text_SanSerif', datos['900_11_Text_SanSerif']);
-    // 900_12 es privado; 900_13 es el teléfono autorizado para compartir.
-    setText('900_12_Text_SanSerif', incluirTelefonoPrivado ? datos['900_12_Text_SanSerif'] : '');
-    setText('900_13_Text_SanSerif', datos['900_13_Text_SanSerif']);
+    if (registro.ruta_storage) {
+      const { data: pdfGuardado, error: descargaError } = await sb.storage
+        .from(BUCKET_ADJUNTOS).download(registro.ruta_storage);
+      if (descargaError || !pdfGuardado) {
+        throw descargaError || new Error('No se pudo descargar el PDF guardado.');
+      }
 
-    setText('900_19_Text_SanSerif', datos['900_19_Text_SanSerif']);
-    setText('900_20_Text_SanSerif', datos['900_20_Text_SanSerif']);
+      pdfDoc = await PDFLib.PDFDocument.load(await pdfGuardado.arrayBuffer());
+      const form = pdfDoc.getForm();
+      const campos = form.getFields().map(campo => campo.getName());
+      const tieneCampoPrivado = campos.includes('900_12_Text_SanSerif');
 
-    setSelect('900_24_HLC_Skills', datos['900_24_HLC_Skills']);
-    setText('900_27_HLC_Skills', datos['900_27_HLC_Skills']);
-    setSelect('900_25_HLC_Skills', datos['900_25_HLC_Skills']);
-    setText('900_28_HLC_Skills', datos['900_28_HLC_Skills']);
-    setSelect('900_26_HLC_Skills', datos['900_26_HLC_Skills']);
-    setText('900_29_HLC_Skills', datos['900_29_HLC_Skills']);
+      if (campos.length && tieneCampoPrivado) {
+        setText(form, '900_12_Text_SanSerif', incluirTelefonoPrivado ? telefonoPrivado : '');
+        if (campos.includes('900_13_Text_SanSerif')) {
+          setText(form, '900_13_Text_SanSerif', telefonoPublico);
+        }
+      } else if (!incluirTelefonoPrivado && telefonoPrivado) {
+        throw new Error('El PDF guardado no permite quitar el teléfono privado con seguridad. No se compartió el archivo.');
+      }
+    } else {
+      pdfDoc = await PDFLib.PDFDocument.load(b64ToBytes(PDF_B64));
+      completarPDFDesdeDatos(pdfDoc.getForm(), datos);
+      setText(pdfDoc.getForm(), '900_12_Text_SanSerif', incluirTelefonoPrivado ? telefonoPrivado : '');
+      setText(pdfDoc.getForm(), '900_13_Text_SanSerif', telefonoPublico);
 
-    const rolesLibres = ['900_24_HLC_Skills','900_25_HLC_Skills','900_26_HLC_Skills']
-      .map(k => datos[k] || '')
-      .filter(v => v && !/^\d+$/.test(String(v)));
-    const comentarios = String(datos['900_8_Text_MultiLine_SanSerif'] || '').trim();
-    const extra = rolesLibres.length ? `Rol/es o especialidad/es informada/s en Excel: ${rolesLibres.join(' / ')}` : '';
-    setText('900_8_Text_MultiLine_SanSerif', [comentarios, extra].filter(Boolean).join('\n'));
+      const bytesEditables = await pdfDoc.save();
+      const ruta = `hlc31/registro_${registro.id}.pdf`;
+      const { error: subidaError } = await sb.storage.from(BUCKET_ADJUNTOS)
+        .upload(ruta, bytesEditables, { contentType: 'application/pdf', upsert: true });
+      if (subidaError) throw subidaError;
 
-    const pdfBytes = await pdfDoc.save();
-    const flatDoc = await PDFDocument.load(pdfBytes);
-    flatDoc.getForm().flatten();
-    const flatBytes = await flatDoc.save();
-    const blob = new Blob([flatBytes], { type: 'application/pdf' });
+      const nombreOriginal = registro.nombre_original || nombreArchivoHLC31(datos);
+      const { error: actualizacionError } = await sb.from('registros_hlc31')
+        .update({ ruta_storage: ruta, nombre_original: nombreOriginal })
+        .eq('id', registro.id);
+      if (actualizacionError) throw actualizacionError;
+      registro.nombre_original = nombreOriginal;
+      pdfDoc = await PDFLib.PDFDocument.load(bytesEditables);
+    }
+
+    const formCompartir = pdfDoc.getForm();
+    if (formCompartir.getFields().length) formCompartir.flatten();
+    const bytesPlanos = await pdfDoc.save();
+    const blob = new Blob([bytesPlanos], { type: 'application/pdf' });
 
     const nombreMedico = [datos['900_10_Text_SanSerif'], datos['900_11_Text_SanSerif']]
       .filter(Boolean).join(' ').trim();
@@ -1547,11 +1660,9 @@ async function generarYCompartirRegistroHLC31(id, incluirTelefonoPrivado = false
         const select = document.querySelector(`[data-field="${campo}"]`);
         const opcion = Array.from(select?.options || []).find(o => String(o.value) === valor);
         return opcion ? opcion.textContent.trim() : valor;
-      })
-      .filter(Boolean).join(' · ');
+      }).filter(Boolean).join(' · ');
     const subespecialidades = ['900_27_HLC_Skills', '900_28_HLC_Skills', '900_29_HLC_Skills']
       .map(campo => String(datos[campo] || '').trim()).filter(Boolean).join(' · ');
-
     const diasNombres = {
       lunes: 'Lunes', martes: 'Martes', miercoles: 'Miércoles',
       jueves: 'Jueves', viernes: 'Viernes', sabado: 'Sábado', domingo: 'Domingo'
@@ -1561,22 +1672,17 @@ async function generarYCompartirRegistroHLC31(id, incluirTelefonoPrivado = false
         String(datos['dias_trabajo_hospital_' + dia] || '').toLowerCase() === 'true')
       .map(dia => diasNombres[dia]).join(', ');
 
-    const telefonoPublico = String(datos['900_13_Text_SanSerif'] || '').trim();
-    const telefonoPrivado = incluirTelefonoPrivado
-      ? String(datos['900_12_Text_SanSerif'] || '').trim()
-      : '';
     const lineas = [
       nombreMedico ? 'Médico colaborador: ' + nombreMedico : '',
       especialidades ? 'Especialidad: ' + especialidades : '',
       subespecialidades ? 'Subespecialidad: ' + subespecialidades : '',
       datos['900_14_Text_SanSerif'] ? 'Correo electrónico: ' + datos['900_14_Text_SanSerif'] : '',
-      datos['hospital_sector_ceh'] ? 'Hospital / institución: ' + datos['hospital_sector_ceh'] : '',
+      datos.hospital_sector_ceh ? 'Hospital / institución: ' + datos.hospital_sector_ceh : '',
       dias ? 'Días de trabajo: ' + dias : '',
       telefonoPublico ? 'Teléfono autorizado para compartir: ' + telefonoPublico : '',
-      telefonoPrivado ? 'Teléfono privado: ' + telefonoPrivado : ''
+      incluirTelefonoPrivado && telefonoPrivado ? 'Teléfono privado: ' + telefonoPrivado : ''
     ].filter(Boolean);
 
-    // Hospital y días se agregan al texto porque el PDF HLC-31 original no tiene campos propios para esos datos.
     await compartirBlobHLC31(
       blob,
       registro.nombre_original || nombreArchivoHLC31(datos),
@@ -1584,11 +1690,12 @@ async function generarYCompartirRegistroHLC31(id, incluirTelefonoPrivado = false
     );
     return true;
   } catch (e) {
-    statusEl.textContent = 'No se pudo preparar el archivo para compartir: ' + e.message;
+    statusEl.textContent = 'No se pudo preparar el PDF: ' + e.message;
     console.error('HLC31 compartir:', e);
     return false;
   }
 }
+
 function nombreArchivoHLC31(datos) {
   const nombre = String(datos?.['900_10_Text_SanSerif'] || '').trim();
   const apellido = String(datos?.['900_11_Text_SanSerif'] || '').trim();
