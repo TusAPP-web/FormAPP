@@ -1183,7 +1183,8 @@ async function cargarHistorial() {
       apellido: d['900_11_Text_SanSerif'] || '',
       nombreSolo: d['900_10_Text_SanSerif'] || '',
       label: nombre || r.nombre_original || '(sin nombre)',
-      telefono: d['900_12_Text_SanSerif'] || d['900_13_Text_SanSerif'] || '',
+      telefono: d['900_13_Text_SanSerif'] || '',
+      telefonoPrivado: d['900_12_Text_SanSerif'] || '',
       ciudad: d['900_19_Text_SanSerif'] || '',
       zona: d['sector_zona_ceh'] || '',
       hospitalSectorCeh: d['hospital_sector_ceh'] || '',
@@ -1269,7 +1270,7 @@ function render() {
     item.innerHTML = `
       <span class="hinfo">
         <span class="hname">${r.label}${r.estado === 'Inactivo' ? ' · <span style="color:#8a3b2b;">Inactivo</span>' : ''}</span><br>
-        <span class="hdate">${[especialidadLabel(r.especialidades[0]), zonaLabel(r.zona), r.ciudad, r.telefono, r.hospitalSectorCeh, r.tipoRelacion].filter(Boolean).join(' · ')}${[especialidadLabel(r.especialidades[0]), zonaLabel(r.zona), r.ciudad, r.telefono, r.hospitalSectorCeh, r.tipoRelacion].some(Boolean) ? ' · ' : ''}${fmtFecha(r.date)}</span>
+        <span class="hdate">${[especialidadLabel(r.especialidades[0]), zonaLabel(r.zona), r.ciudad, r.telefono ? 'Público: ' + r.telefono : '', r.hospitalSectorCeh, r.tipoRelacion].filter(Boolean).join(' · ')}${[especialidadLabel(r.especialidades[0]), zonaLabel(r.zona), r.ciudad, r.telefono, r.hospitalSectorCeh, r.tipoRelacion].some(Boolean) ? ' · ' : ''}${fmtFecha(r.date)}</span>
       </span>
       <span class="hbtns">
         <span class="hist-item-actions">
@@ -1278,8 +1279,11 @@ function render() {
             <button type="button" class="hist-item-editar" data-action="editar" data-id="${r.id}" data-file="${r.formFile || 'hlc31_prototipo.html'}" title="Editar">
               ✏️ <span>Editar</span>
             </button>
-            <button type="button" class="hist-item-compartir" data-action="compartir" data-id="${r.id}" title="Compartir">
-              ↗ <span>Compartir</span>
+            <button type="button" class="hist-item-compartir" data-action="compartir" data-incluir-privado="0" data-id="${r.id}" title="Compartir sin teléfono privado">
+              ↗ <span>Compartir sin teléfono privado</span>
+            </button>
+            <button type="button" class="hist-item-compartir" data-action="compartir" data-incluir-privado="1" data-id="${r.id}" title="Compartir con teléfono privado">
+              ↗ <span>Compartir con teléfono privado</span>
             </button>
             <button type="button" class="hist-item-borrar" data-action="delete" data-id="${r.id}" title="Borrar">
               🗑️ <span>Borrar</span>
@@ -1333,7 +1337,8 @@ function render() {
       // si no hay ruta_storage, genera el PDF desde registros_hlc31 y lo guarda.
       const id = btn.dataset.id;
       if (!id) return;
-      location.href = 'hlc31_prototipo.html?compartir=' + encodeURIComponent(id);
+      const incluirPrivado = btn.dataset.incluirPrivado === '1' ? '1' : '0';
+      location.href = 'hlc31_prototipo.html?compartir=' + encodeURIComponent(id) + '&incluir_privado=' + incluirPrivado;
     });
   });
   container.querySelectorAll('button[data-action="delete"]').forEach(btn => {
