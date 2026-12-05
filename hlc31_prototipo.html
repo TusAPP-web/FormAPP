@@ -363,9 +363,9 @@
       <summary><span class="num">04</span>Sección 4 — Registro del CEH</summary>
       <div class="section-note">Estos datos se guardan en este celular y se autocompletan la próxima vez. Podés cambiarlos acá si hace falta.</div>
       <div class="grid">
-        <label class="fld"><span>Nombre del CEH</span><input type="text" class="profile-field" autocomplete="off" data-field="900_34_Text_SanSerif" data-type="text"></label>
-<label class="fld"><span>Fecha</span><input type="date" autocomplete="off" data-field="900_35_Text_SanSerif" data-type="date"></label>
-<label class="fld"><span>Miembro del CEH</span><input type="text" class="profile-field" autocomplete="off" data-field="900_36_Text_SanSerif" data-type="text"></label>
+        <label class="fld"><span>Nombre del CEH</span><input type="text" class="profile-field" autocomplete="off" data-field="900_34_Text_SanSerif" data-type="text" value="Misiones 15"></label>
+<label class="fld"><span>Fecha</span><input type="date" class="profile-field" autocomplete="off" data-field="900_35_Text_SanSerif" data-type="date"></label>
+<label class="fld"><span>Miembro del CEH</span><select class="profile-field" autocomplete="off" data-field="900_36_Text_SanSerif" data-type="text"><option value="">Cargando miembros aprobados...</option></select></label>
       </div>
     </details>
     
@@ -1099,15 +1099,34 @@ function mostrarGuardadoCorrectamente() {
 // --- Perfil del CEH: se guarda en este celular, se autocompleta la próxima vez ---
 const PROFILE_KEY = 'ceh_perfil_v1';
 function loadProfile() {
+  let profile = {};
   try {
     const raw = localStorage.getItem(PROFILE_KEY);
-    if (!raw) return;
-    const profile = JSON.parse(raw);
-    document.querySelectorAll('.profile-field').forEach(el => {
-      const val = profile[el.dataset.field];
-      if (val) el.value = val;
-    });
+    if (raw) profile = JSON.parse(raw) || {};
   } catch (e) { /* localStorage no disponible, sigue sin autocompletar */ }
+
+  let perfilActualizado = false;
+  document.querySelectorAll('.profile-field').forEach(el => {
+    const campo = el.dataset.field;
+    let val = profile[campo] || '';
+    if (campo === '900_34_Text_SanSerif' && String(val).trim() === '15') {
+      val = 'Misiones 15';
+      profile[campo] = val;
+      perfilActualizado = true;
+    }
+    if (el.tagName === 'SELECT') {
+      el.dataset.savedProfileValue = val;
+      if (val && Array.from(el.options).some(option => option.value === val)) el.value = val;
+    } else if (val) {
+      el.value = val;
+    }
+  });
+
+  const nombreCeh = document.querySelector('[data-field="900_34_Text_SanSerif"]');
+  if (nombreCeh && !nombreCeh.value.trim()) nombreCeh.value = 'Misiones 15';
+  if (perfilActualizado) {
+    try { localStorage.setItem(PROFILE_KEY, JSON.stringify(profile)); } catch (_) {}
+  }
 }
 function saveProfile() {
   try {
@@ -1122,6 +1141,40 @@ document.querySelectorAll('.profile-field').forEach(el => {
   el.addEventListener('change', saveProfile);
 });
 loadProfile();
+
+async function cargarMiembrosCEH() {
+  const select = document.querySelector('[data-field="900_36_Text_SanSerif"]');
+  if (!select || !sb) return;
+
+  const valorGuardado = select.dataset.savedProfileValue || select.value || '';
+  const { data, error } = await sb.from('profiles')
+    .select('full_name, nombre, apellido')
+    .eq('aprobado', true)
+    .eq('bloqueado', false)
+    .order('nombre', { ascending: true });
+
+  if (error) {
+    console.error('No se pudieron cargar los miembros aprobados del CEH:', error);
+    select.innerHTML = '<option value="">No se pudo cargar la lista de miembros</option>';
+    return;
+  }
+
+  const nombres = [...new Set((data || []).map(perfil => {
+    const nombreCompleto = [perfil.nombre, perfil.apellido].filter(Boolean).join(' ').trim();
+    return nombreCompleto || String(perfil.full_name || '').trim();
+  }).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
+
+  select.innerHTML = '<option value="">Seleccioná un miembro aprobado...</option>';
+  nombres.forEach(nombre => {
+    const option = document.createElement('option');
+    option.value = nombre;
+    option.textContent = nombre;
+    select.appendChild(option);
+  });
+  select.value = nombres.includes(valorGuardado) ? valorGuardado : '';
+  select.dataset.savedProfileValue = select.value;
+}
+window.miembrosCEHReady = cargarMiembrosCEH();
 
 document.querySelectorAll('input[data-excl]').forEach(cb => {
   cb.addEventListener('change', () => {
@@ -1308,6 +1361,7 @@ function validarCamposObligatorios() {
 }
 
 async function generarPDF() {
+  await window.miembrosCEHReady;
   const statusEl = document.getElementById('status');
 
   if (!validarCamposObligatorios()) return false;
