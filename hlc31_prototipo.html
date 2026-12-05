@@ -484,10 +484,7 @@ async function cargarZonasHLC31() {
 window.zonasHLC31Ready = cargarZonasHLC31();
 const BUCKET_ADJUNTOS = 'casos-adjuntos';
 let registroSupabaseId = null; // se completa al crear el registro, o al cargar uno existente con ?editar=
-let pdfSubidoOriginalBytes = null; // si se subió un PDF ya completado por fuera, acá quedan sus bytes
-let pdfSubidoOriginalNombre = null;
-let pdfSubidoEsEditable = false; // true si al leerlo se reconocieron campos del formulario
-
+ 
 // estado_medico y tipo_relacion_ceh viven en el DOM con estos nombres históricos, pero
 // se guardan en las columnas reales "estado" y "tipo_colaboracion" de registros_hlc31
 // (no en el jsonb "datos", para no duplicar el dato).
@@ -1091,8 +1088,7 @@ async function crearOActualizarRegistroEnSupabase(pdfBytes) {
     registroSupabaseId = registro.id;
 
     const ruta = `hlc31/registro_${registro.id}.pdf`;
-    const bytesParaAdjuntar = (pdfSubidoOriginalBytes && !pdfSubidoEsEditable) ? pdfSubidoOriginalBytes : pdfBytes;
-    const { error: errorSubida } = await sb.storage.from(BUCKET_ADJUNTOS).upload(ruta, bytesParaAdjuntar, { contentType: 'application/pdf', upsert: true });
+    const { error: errorSubida } = await sb.storage.from(BUCKET_ADJUNTOS).upload(ruta, pdfBytes, { contentType: 'application/pdf', upsert: true });
     if (!errorSubida) {
       await sb.from('registros_hlc31').update({ ruta_storage: ruta, nombre_original: lastFilename }).eq('id', registro.id);
     }
@@ -1335,16 +1331,10 @@ document.getElementById('upload-pdf').addEventListener('change', async (e) => {
   try {
     const bytes = new Uint8Array(await file.arrayBuffer());
     const conDatos = await cargarCamposDesdeBytes(bytes);
-    pdfSubidoOriginalBytes = bytes;
-    pdfSubidoOriginalNombre = file.name;
-    pdfSubidoEsEditable = true;
-    statusEl.textContent = conDatos > 0
+     statusEl.textContent = conDatos > 0
       ? `Se cargaron ${conDatos} campos ya completados. El resto quedó libre para que lo completes.`
       : "Se reconoció el formulario HLC-31-S editable. No tenía datos cargados; podés completarlo.";
   } catch (err) {
-    pdfSubidoOriginalBytes = null;
-    pdfSubidoOriginalNombre = null;
-    pdfSubidoEsEditable = false;
     e.target.value = '';
     statusEl.textContent = "No se aceptó el PDF: " + err.message;
     console.error(err);
