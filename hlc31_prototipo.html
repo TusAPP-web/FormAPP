@@ -1147,32 +1147,33 @@ async function cargarMiembrosCEH() {
   if (!select || !sb) return;
 
   const valorGuardado = select.dataset.savedProfileValue || select.value || '';
-  const { data, error } = await sb.from('profiles')
-    .select('full_name, nombre, apellido')
-    .eq('aprobado', true)
-    .eq('bloqueado', false)
-    .order('nombre', { ascending: true });
+  try {
+    const { data, error } = await sb.from('profiles')
+      .select('full_name, nombre, apellido')
+      .eq('aprobado', true)
+      .eq('bloqueado', false)
+      .order('nombre', { ascending: true });
 
-  if (error) {
+    if (error) throw error;
+
+    const nombres = [...new Set((data || []).map(perfil => {
+      const nombreCompleto = [perfil.nombre, perfil.apellido].filter(Boolean).join(' ').trim();
+      return nombreCompleto || String(perfil.full_name || '').trim();
+    }).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
+
+    select.innerHTML = '<option value="">Seleccioná un miembro aprobado...</option>';
+    nombres.forEach(nombre => {
+      const option = document.createElement('option');
+      option.value = nombre;
+      option.textContent = nombre;
+      select.appendChild(option);
+    });
+    select.value = nombres.includes(valorGuardado) ? valorGuardado : '';
+    select.dataset.savedProfileValue = select.value;
+  } catch (error) {
     console.error('No se pudieron cargar los miembros aprobados del CEH:', error);
     select.innerHTML = '<option value="">No se pudo cargar la lista de miembros</option>';
-    return;
   }
-
-  const nombres = [...new Set((data || []).map(perfil => {
-    const nombreCompleto = [perfil.nombre, perfil.apellido].filter(Boolean).join(' ').trim();
-    return nombreCompleto || String(perfil.full_name || '').trim();
-  }).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
-
-  select.innerHTML = '<option value="">Seleccioná un miembro aprobado...</option>';
-  nombres.forEach(nombre => {
-    const option = document.createElement('option');
-    option.value = nombre;
-    option.textContent = nombre;
-    select.appendChild(option);
-  });
-  select.value = nombres.includes(valorGuardado) ? valorGuardado : '';
-  select.dataset.savedProfileValue = select.value;
 }
 window.miembrosCEHReady = cargarMiembrosCEH();
 
