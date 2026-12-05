@@ -139,8 +139,8 @@ using (
   )
 );
 
+revoke all on public.registros_hlc31_solicitudes_eliminacion from public, anon, authenticated;
 grant select on public.registros_hlc31_solicitudes_eliminacion to authenticated;
-revoke insert, update, delete on public.registros_hlc31_solicitudes_eliminacion from anon, authenticated;
 
 -- 4) Cualquier miembro aprobado puede proponer la eliminación de una ficha.
 create or replace function public.solicitar_eliminacion_hlc31(
