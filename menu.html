@@ -1184,6 +1184,7 @@ async function cargarHistorial() {
       nombreSolo: d['900_10_Text_SanSerif'] || '',
       label: nombre || r.nombre_original || '(sin nombre)',
       telefono: d['900_13_Text_SanSerif'] || '',
+      telefonoPrivado: d['900_12_Text_SanSerif'] || '',
       ciudad: d['900_19_Text_SanSerif'] || '',
       zona: d['sector_zona_ceh'] || '',
       hospitalSectorCeh: d['hospital_sector_ceh'] || '',
@@ -1269,7 +1270,7 @@ function render() {
     item.innerHTML = `
       <span class="hinfo">
         <span class="hname">${r.label}${r.estado === 'Inactivo' ? ' · <span style="color:#8a3b2b;">Inactivo</span>' : ''}</span><br>
-        <span class="hdate">${[especialidadLabel(r.especialidades[0]), zonaLabel(r.zona), r.ciudad, r.telefono, r.hospitalSectorCeh, r.tipoRelacion].filter(Boolean).join(' · ')}${[especialidadLabel(r.especialidades[0]), zonaLabel(r.zona), r.ciudad, r.telefono, r.hospitalSectorCeh, r.tipoRelacion].some(Boolean) ? ' · ' : ''}${fmtFecha(r.date)}</span>
+        <span class="hdate">${[especialidadLabel(r.especialidades[0]), zonaLabel(r.zona), r.ciudad, r.telefono ? 'Público: ' + r.telefono : '', r.telefonoPrivado ? 'Privado: ' + r.telefonoPrivado : '', r.hospitalSectorCeh, r.tipoRelacion].filter(Boolean).join(' · ')}${[especialidadLabel(r.especialidades[0]), zonaLabel(r.zona), r.ciudad, r.telefono, r.telefonoPrivado, r.hospitalSectorCeh, r.tipoRelacion].some(Boolean) ? ' · ' : ''}${fmtFecha(r.date)}</span>
       </span>
       <span class="hbtns">
         <span class="hist-item-actions">
@@ -1284,8 +1285,8 @@ function render() {
             <button type="button" class="hist-item-compartir" data-action="compartir" data-incluir-privado="1" data-id="${r.id}" title="Compartir con teléfono privado">
               ↗ <span>Compartir con teléfono privado</span>
             </button>
-            <button type="button" class="hist-item-borrar" data-action="delete" data-id="${r.id}" title="Borrar">
-              🗑️ <span>Borrar</span>
+            <button type="button" class="hist-item-borrar" data-action="delete" data-id="${r.id}" title="Solicitar eliminación">
+              🗑️ <span>Solicitar eliminación</span>
             </button>
           </span>
         </span>
@@ -1343,14 +1344,21 @@ function render() {
   container.querySelectorAll('button[data-action="delete"]').forEach(btn => {
     btn.addEventListener('click', async () => {
       const r = historialCache.find(x => x.id === btn.dataset.id);
-      const nombre = r ? r.label : 'este registro';
-      if (!confirm(`¿Borrar el registro de "${nombre}"? Esta acción no se puede deshacer.`)) return;
+      if (!r) return;
+      if (!confirm(`¿Enviar a Administración una solicitud para eliminar la ficha de "${r.label}"? La ficha y su PDF no se borrarán hasta que un administrador lo confirme.`)) return;
+
+      btn.disabled = true;
       try {
-        if (r.rutaStorage) await sb.storage.from(r.bucket).remove([r.rutaStorage]);
-        await sb.from('registros_hlc31').delete().eq('id', r.id);
-        await cargarCatalogosMenu().then(() => cargarHistorial());
+        const { error } = await sb.rpc('solicitar_eliminacion_hlc31', {
+          p_registro_id: r.id,
+          p_motivo: null
+        });
+        if (error) throw error;
+        alert('Solicitud enviada. La ficha seguirá disponible hasta que Administración revise y confirme el borrado.');
+        await cargarHistorial();
       } catch (e) {
-        alert('No se pudo borrar: ' + e.message);
+        alert('No se pudo enviar la solicitud: ' + e.message);
+        btn.disabled = false;
       }
     });
   });
