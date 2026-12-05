@@ -237,6 +237,22 @@ begin
     raise exception 'La solicitud ya fue resuelta.';
   end if;
 
+  -- No iniciar la eliminación si la ficha conserva información vinculada.
+  -- Así no se elimina primero el PDF para después fallar por una FK o perder
+  -- conversaciones que tengan ON DELETE CASCADE.
+  if exists (
+    select 1
+    from public.seguimiento_medicos sm
+    where sm.hlc31_id = v_solicitud.registro_id
+  ) or exists (
+    select 1
+    from public.seguimiento_conversaciones_medicos scm
+    where scm.hlc31_id = v_solicitud.registro_id
+  ) then
+    raise exception
+      'No se puede eliminar esta ficha porque tiene información de seguimiento o conversaciones vinculadas. Revisá esos datos antes de solicitar nuevamente la eliminación.';
+  end if;
+
   update public.registros_hlc31_solicitudes_eliminacion
   set estado = 'en_proceso'
   where id = p_solicitud_id;
