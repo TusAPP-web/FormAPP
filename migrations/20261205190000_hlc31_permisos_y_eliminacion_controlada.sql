@@ -109,6 +109,7 @@ create table if not exists public.registros_hlc31_solicitudes_eliminacion (
   nombre_original text,
   ruta_storage text,
   solicitante_id uuid not null references auth.users(id),
+  solicitante_nombre text not null default '',
   motivo text,
   estado text not null default 'pendiente'
     check (estado in ('pendiente', 'en_proceso', 'aprobada', 'rechazada')),
@@ -153,6 +154,7 @@ as $function$
 declare
   v_registro public.registros_hlc31%rowtype;
   v_nombre text;
+  v_solicitante_nombre text;
   v_solicitud_id uuid;
 begin
   if not exists (
@@ -177,11 +179,19 @@ begin
     nullif(trim(coalesce(v_registro.datos ->> '900_11_Text_SanSerif', '')), '')
   );
 
+  select concat_ws(' ', nullif(trim(coalesce(p.nombre, '')), ''),
+                           nullif(trim(coalesce(p.apellido, '')), ''))
+  into v_solicitante_nombre
+  from public.profiles p
+  where p.id = auth.uid();
+
   insert into public.registros_hlc31_solicitudes_eliminacion
-    (registro_id, nombre_medico, nombre_original, ruta_storage, solicitante_id, motivo)
+    (registro_id, nombre_medico, nombre_original, ruta_storage,
+     solicitante_id, solicitante_nombre, motivo)
   values
     (v_registro.id, coalesce(v_nombre, ''), v_registro.nombre_original,
-     v_registro.ruta_storage, auth.uid(), nullif(trim(coalesce(p_motivo, '')), ''))
+     v_registro.ruta_storage, auth.uid(), coalesce(v_solicitante_nombre, ''),
+     nullif(trim(coalesce(p_motivo, '')), ''))
   returning id into v_solicitud_id;
 
   return v_solicitud_id;
