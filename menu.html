@@ -956,28 +956,47 @@
   <div id="tab-historial" class="tab-panel">
   <h2 class="section-title">Médicos colaboradores</h2>
 
-  <div id="vista-lista">
+  <div class="hist-view-toggle">
+    <button type="button" id="ver-buscador" class="filter-chip active">🔎 Buscador</button>
+    <button type="button" id="ver-lista" class="filter-chip">📋 Lista</button>
+    <button type="button" id="ver-dashboard" class="filter-chip">📊 Dashboard</button>
+  </div>
+
+  <div id="vista-buscador">
     <div class="hist-filters">
-      <input type="text" id="hist-search" placeholder="Nombre o apellido...">
-      <select id="hist-especialidad"><option value="">Todas las especialidades</option></select>
-      <input type="text" id="hist-ciudad" placeholder="Ciudad / localidad...">
-      <select id="hist-zona"><option value="">Todas las zonas</option></select>
-      <input type="text" id="hist-sector" placeholder="Hospital / institución...">
-      <select id="hist-tipo-colaboracion"><option value="">Consultor / Colaborador / No</option><option value="Consultor">Consultor</option><option value="Colaborador">Colaborador</option><option value="No">No</option></select>
-      <select id="hist-estado"><option value="">Todos los estados</option><option value="Activo">Activo</option><option value="Inactivo">Inactivo</option></select>
+      <input type="text" id="buscador-medico-nombre" placeholder="Nombre o apellido...">
+      <select id="buscador-medico-especialidad"><option value="">Todas las especialidades</option></select>
+      <input type="text" id="buscador-medico-ciudad" placeholder="Ciudad / localidad...">
+      <select id="buscador-medico-zona"><option value="">Todas las zonas</option></select>
+      <input type="text" id="buscador-medico-hospital" placeholder="Hospital / institución...">
     </div>
-    <div id="hist-total-registros" style="font:600 12px -apple-system,sans-serif;color:#6b756f;margin:8px 0 10px;"></div>
+    <div id="buscador-medico-resultados"></div>
+  </div>
+
+  <div id="vista-lista" style="display:none;">
+  <div class="hist-filters">
+    <input type="text" id="hist-search" placeholder="Buscar por apellido o nombre...">
+    <input type="text" id="hist-ciudad" placeholder="Localidad...">
+    <select id="hist-zona"><option value="">Todas las zonas</option></select>
+    <input type="text" id="hist-sector" placeholder="Hospital / Sector (CEH)...">
+    <select id="hist-especialidad"><option value="">Todas las especialidades</option></select>
+    <select id="hist-tipo-colaboracion"><option value="">Consultor / Colaborador / No</option><option value="Consultor">Consultor</option><option value="Colaborador">Colaborador</option><option value="No">No</option></select>
+    <select id="hist-estado"><option value="">Todos los estados</option><option value="Activo">Activo</option><option value="Inactivo">Inactivo</option></select>
+  </div>
+  <div id="hist-total-registros" style="font:600 12px -apple-system,sans-serif;color:#6b756f;margin:8px 0 10px;"></div>
     <div id="hist-hlc-31-S" class="hist-container"></div>
-    <div class="privacy-note">
-      🔒 Este es el registro compartido del comité. Los teléfonos privados no se muestran en el listado; las opciones para compartir están disponibles en el menú de cada médico.
-    </div>
+
+  <div class="privacy-note">
+    🔒 Esta lista es el registro compartido del comité (Supabase), visible para el resto de los miembros aprobados. Los expedientes de pacientes (hlc-20-S / hlc-07-S) se ven ahora en la pestaña "Casos". Las herramientas de plantilla, importación y exportación por Excel se movieron al ⚙ Panel de administración.
+  </div>
   </div>
 
   <div id="vista-dashboard" style="display:none;">
     <p class="dash-intro">Médicos colaboradores activos agrupados por <strong>Zona → Especialidad</strong>.</p>
     <div id="dashboard-tabla"></div>
   </div>
-</div>
+
+  </div>
 
   <div id="tab-casos" class="tab-panel">
   <h2 class="section-title">Casos</h2>
@@ -1251,16 +1270,7 @@ function render() {
     item.innerHTML = `
       <span class="hinfo">
         <span class="hname">${r.label}${r.estado === 'Inactivo' ? ' · <span style="color:#8a3b2b;">Inactivo</span>' : ''}</span><br>
-        <span class="hdate">${[
-          (r.especialidades || []).map(especialidadLabel).filter(Boolean).join(' · '),
-          zonaLabel(r.zona),
-          r.ciudad ? 'Ciudad: ' + r.ciudad : '',
-          r.hospitalSectorCeh ? 'Hospital: ' + r.hospitalSectorCeh : '',
-          diasHospitalLabel(r.diasHospital) ? 'Días: ' + diasHospitalLabel(r.diasHospital) : '',
-          r.telefono ? 'Teléfono autorizado: ' + r.telefono : '',
-          r.tipoRelacion,
-          r.estado
-        ].filter(Boolean).join(' · ')} · ${fmtFecha(r.date)}</span>
+        <span class="hdate">${[especialidadLabel(r.especialidades[0]), zonaLabel(r.zona), r.ciudad, r.telefono ? 'Público: ' + r.telefono : '', r.hospitalSectorCeh, r.tipoRelacion].filter(Boolean).join(' · ')}${[especialidadLabel(r.especialidades[0]), zonaLabel(r.zona), r.ciudad, r.telefono, r.hospitalSectorCeh, r.tipoRelacion].some(Boolean) ? ' · ' : ''}${fmtFecha(r.date)}</span>
       </span>
       <span class="hbtns">
         <span class="hist-item-actions">
@@ -1274,9 +1284,6 @@ function render() {
             </button>
             <button type="button" class="hist-item-compartir" data-action="compartir" data-incluir-privado="1" data-id="${r.id}" title="Compartir con teléfono privado">
               ↗ <span>Compartir con teléfono privado</span>
-            </button>
-            <button type="button" class="hist-item-whatsapp" data-action="whatsapp" data-id="${r.id}" title="Compartir por WhatsApp">
-              🟢 <span>Compartir por WhatsApp</span>
             </button>
             <button type="button" class="hist-item-borrar" data-action="delete" data-id="${r.id}" title="Borrar">
               🗑️ <span>Borrar</span>
@@ -1332,23 +1339,6 @@ function render() {
       if (!id) return;
       const incluirPrivado = btn.dataset.incluirPrivado === '1' ? '1' : '0';
       location.href = 'hlc31_prototipo.html?compartir=' + encodeURIComponent(id) + '&incluir_privado=' + incluirPrivado;
-    });
-  });
-  container.querySelectorAll('button[data-action="whatsapp"]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const r = historialCache.find(x => x.id === btn.dataset.id);
-      if (!r) return;
-      const especialidades = (r.especialidades || []).map(especialidadLabel).filter(Boolean).join(' · ');
-      const dias = diasHospitalLabel(r.diasHospital);
-      const texto = [
-        'Médico colaborador: ' + (r.label || ''),
-        especialidades ? 'Especialidad: ' + especialidades : '',
-        r.hospitalSectorCeh ? 'Hospital: ' + r.hospitalSectorCeh : '',
-        r.ciudad ? 'Ciudad: ' + r.ciudad : '',
-        dias ? 'Días: ' + dias : '',
-        r.telefono ? 'Teléfono autorizado para compartir: ' + r.telefono : ''
-      ].filter(Boolean).join('\\n');
-      window.open('https://wa.me/?text=' + encodeURIComponent(texto), '_blank');
     });
   });
   container.querySelectorAll('button[data-action="delete"]').forEach(btn => {
@@ -1644,8 +1634,15 @@ function renderBuscadorMedicos() {
 })();
 
 cargarCatalogosMenu().then(() => {
+  cargarFiltrosBuscadorMedicos();
   return cargarHistorial();
 });
+
+document.getElementById('buscador-medico-nombre').addEventListener('input', renderBuscadorMedicos);
+document.getElementById('buscador-medico-especialidad').addEventListener('change', renderBuscadorMedicos);
+document.getElementById('buscador-medico-ciudad').addEventListener('input', renderBuscadorMedicos);
+document.getElementById('buscador-medico-zona').addEventListener('change', renderBuscadorMedicos);
+document.getElementById('buscador-medico-hospital').addEventListener('input', renderBuscadorMedicos);
 
 document.getElementById('hist-search').addEventListener('input', render);
 document.getElementById('hist-zona').addEventListener('change', render);
@@ -1675,12 +1672,6 @@ document.getElementById('hist-estado').addEventListener('change', render);
       btns[k].classList.toggle('active', k === nombre);
       panels[k].classList.toggle('active', k === nombre);
     });
-    if (nombre === 'historial') {
-      const lista = document.getElementById('vista-lista');
-      const dashboard = document.getElementById('vista-dashboard');
-      if (lista) lista.style.display = '';
-      if (dashboard) dashboard.style.display = 'none';
-    }
     if (nombre === 'casos' && !casosCargados) {
       casosCargados = true;
       cargarCasos();
@@ -1708,12 +1699,7 @@ document.querySelectorAll('[data-home-tab]').forEach(btn => {
     const destino = btn.dataset.homeTab;
     if (destino === 'historial-dashboard') {
       document.getElementById('tab-btn-historial').click();
-      const lista = document.getElementById('vista-lista');
-      const dashboard = document.getElementById('vista-dashboard');
-      if (lista) lista.style.display = 'none';
-      if (dashboard) dashboard.style.display = '';
-      if (historialCache.length) renderDashboard();
-      else cargarHistorial().then(() => renderDashboard());
+      setTimeout(() => document.getElementById('ver-dashboard')?.click(), 0);
     } else {
       document.getElementById('tab-btn-' + destino).click();
     }
