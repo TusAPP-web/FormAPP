@@ -1712,7 +1712,8 @@ document.querySelectorAll('[data-home-tab]').forEach(btn => {
       const dashboard = document.getElementById('vista-dashboard');
       if (lista) lista.style.display = 'none';
       if (dashboard) dashboard.style.display = '';
-      renderDashboard();
+      if (historialCache.length) renderDashboard();
+      else cargarHistorial().then(() => renderDashboard());
     } else {
       document.getElementById('tab-btn-' + destino).click();
     }
